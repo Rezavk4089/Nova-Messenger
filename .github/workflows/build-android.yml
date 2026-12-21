@@ -1,5 +1,5 @@
 
-name: Nova Messenger Android Builder
+name: Build Nova Messenger APK
 
 on:
   workflow_dispatch:
@@ -20,22 +20,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Find and extract ZIP
+      - name: Extract project ZIP
         run: |
           ZIP_FILE=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "No ZIP file found in repository root"
+            echo "Project ZIP not found!"
             exit 1
           fi
 
           mkdir extracted
           unzip -q "$ZIP_FILE" -d extracted
 
-          MOBILE_DIR=$(find extracted -type f -path "*/mobile/package.json" | head -n 1 | xargs dirname)
+          MOBILE_DIR=$(find extracted -type f \
+            -path "*/mobile/package.json" | head -n 1 | xargs dirname)
 
           if [ -z "$MOBILE_DIR" ]; then
-            echo "Mobile project not found"
+            echo "Mobile project not found!"
             exit 1
           fi
 
@@ -52,23 +53,55 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found!"
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Configure backend URL
+        env:
+          API_URL: ${{ inputs.api_url }}
+          REPOSITORY_API_URL: ${{ vars.VITE_API_URL }}
+        run: |
+          URL="$API_URL"
+          if [ -z "$URL" ]; then
+            URL="$REPOSITORY_API_URL"
+          fi
+
+          if [ -n "$URL" ]; then
+            case "$URL" in
+              https://*) ;;
+              *)
+                echo "Backend URL must use HTTPS"
+                exit 1
+                ;;
+            esac
+            echo "VITE_API_URL=$URL" >> "$GITHUB_ENV"
+          else
+            echo "No backend URL configured. APK will use its default URL."
+          fi
 
       - name: Install dependencies
         working-directory: ${{ env.MOBILE_DIR }}
         run: npm install
 
-      - name: Configure API URL
-        if: ${{ inputs.api_url != '' }}
-        working-directory: ${{ env.MOBILE_DIR }}
-        run: echo "VITE_API_URL=${{ inputs.api_url }}" >> "$GITHUB_ENV"
-
       - name: Build web app
         working-directory: ${{ env.MOBILE_DIR }}
         run: npm run build
 
-      - name: Create Android project
+      - name: Add Android platform
         working-directory: ${{ env.MOBILE_DIR }}
         run: npx cap add android
 
